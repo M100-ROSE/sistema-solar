@@ -8,6 +8,8 @@ Um **simulador astronômico** feito com **React + TypeScript + Vite + Canvas 2D*
 - Os **8 planetas** orbitando o Sol (com velocidades proporcionais aos períodos reais), a **Lua** ao redor da Terra, o **cinturão de asteroides** entre Marte e Júpiter e a órbita alongada do **cometa Halley** com cauda.
 - **Clique num planeta** (ou use a lista de corpos) para abrir a **aba/ficha** dele, com três abas: *Resumo*, *Dados* (diâmetro, massa, distância, ano, dia, temperatura, luas e gravidade calculada) e *Curiosidade*. A mesma ficha existe para o Sol, a Lua, o cinturão e o cometa.
 - Controles: pausar/reproduzir, **velocidade do tempo** (dias/segundo), reiniciar, mostrar/ocultar órbitas, nomes, trilhas e o cinturão.
+- **Zoom + câmera que segue o corpo selecionado**: aproxime até 4× e ligue “Seguir o corpo selecionado” para a câmera acompanhar o planeta (ou a Lua/cometa) pela órbita — o clique continua acertando cada corpo.
+- **Relógio da simulação**: a **data simulada** avança a partir de 15 de dezembro de 2026, e a ficha mostra a **idade naquele planeta**, os **aniversários completos**, quanto falta para o próximo, a posição no ano, a velocidade orbital média e a distância já percorrida — tudo ao vivo (Mercúrio faz ~4 aniversários por ano terrestre; Netuno, nenhum).
 - **Escala visual × proporcional**: na proporcional, as distâncias são em linha reta e a Terra vira um pontinho colado no Sol — o jeito mais rápido de perceber o tamanho do espaço.
 
 ### 🌌 Céu profundo (catálogo já descoberto)

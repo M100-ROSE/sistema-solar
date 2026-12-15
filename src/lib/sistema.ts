@@ -176,6 +176,56 @@ export function formatarRotacao(horas: number): string {
   return retrograda ? `${texto} (retrógrada)` : texto
 }
 
+/* ---------------- relógio da simulação: data, idade e aniversários ---------------- */
+
+/** Data em que a simulação começa (15 de dezembro de 2026, UTC). */
+export const DATA_BASE_MS = Date.UTC(2026, 11, 15)
+
+const MESES_PT = ['jan.', 'fev.', 'mar.', 'abr.', 'mai.', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
+
+/** Instante simulado após `dias` dias terrestres desde a data base. */
+export function dataSimulada(dias: number): Date {
+  return new Date(DATA_BASE_MS + dias * 86_400_000)
+}
+
+/** Data simulada legível: "15 de dez. de 2026". */
+export function formatarDataSimulada(dias: number): string {
+  const d = dataSimulada(dias)
+  return `${d.getUTCDate()} de ${MESES_PT[d.getUTCMonth()]} de ${d.getUTCFullYear()}`
+}
+
+/** Idade "neste planeta": quantos anos dele cabem nos dias terrestres simulados. */
+export function idadeNoPlaneta(planeta: Planeta, diasTerrestres: number): number {
+  return diasTerrestres / planeta.periodoDias
+}
+
+/** Voltas completas ao redor do Sol (aniversários do planeta) desde o início. */
+export function aniversariosCompletos(planeta: Planeta, diasTerrestres: number): number {
+  return Math.max(0, Math.floor(idadeNoPlaneta(planeta, diasTerrestres)))
+}
+
+/** Fração do ano atual já percorrida (0–1). */
+export function progressoDoAno(planeta: Planeta, diasTerrestres: number): number {
+  const idade = idadeNoPlaneta(planeta, diasTerrestres)
+  return idade - Math.floor(idade)
+}
+
+/** Dias terrestres até o próximo aniversário (volta completa). */
+export function diasAteProximoAniversario(planeta: Planeta, diasTerrestres: number): number {
+  const resto = diasTerrestres % planeta.periodoDias
+  return resto === 0 ? planeta.periodoDias : planeta.periodoDias - resto
+}
+
+/** Velocidade orbital média: v = 2π·r / T, em km/h. */
+export function velocidadeOrbitalMediaKmh(planeta: Planeta): number {
+  return (2 * Math.PI * planeta.distanciaKm) / (planeta.periodoDias * 24)
+}
+
+/** Distância já percorrida na órbita após `diasTerrestres`, em km. */
+export function distanciaPercorridaKm(planeta: Planeta, diasTerrestres: number): number {
+  return 2 * Math.PI * planeta.distanciaKm * idadeNoPlaneta(planeta, diasTerrestres)
+}
+
 /** Dias simulados acumulados -> "≈ 2,4 anos decorridos". */
 export function formatarTempoDecorrido(dias: number): string {
   if (dias < 60) return `${formatarCurto(dias)} dias decorridos`

@@ -298,6 +298,11 @@ canvas.simulacao {
 .ficha-cabecalho p { color: var(--muted); font-size: .9rem; margin-top: .15rem; }
 .abas--ficha { margin: 1.1rem 0 .4rem; }
 .ficha-texto { max-width: 52rem; }
+.ficha-vivo {
+  margin-top: .8rem; border: 1px solid var(--border); background: #000;
+  padding: .6rem .8rem; color: var(--accent); font-size: .88rem; line-height: 1.5;
+}
+p.ficha-vivo { margin-top: 0; margin-bottom: 1rem; }
 .ficha-curiosidade { border-left: 2px solid var(--accent); padding-left: .9rem; color: var(--accent); }
 .ficha-dados {
   display: grid;

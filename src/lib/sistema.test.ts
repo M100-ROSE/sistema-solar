@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
   PLANETAS,
-  anguloOrbital,
+  idadeNoPlaneta,
+  aniversariosCompletos,
+  diasAteProximoAniversario,
+  dataSimulada,
+  distanciaPercorridaKm,
+  formatarDataSimulada,
   formatarMassa,
   formatarPeriodo,
   posicaoOrbital,
+  progressoDoAno,
   raioOrbitalPx,
   raioVisualPx,
+  velocidadeOrbitalMediaKmh,
+  anguloOrbital,
 } from './sistema'
 
 const terra = PLANETAS.find((p) => p.id === 'terra')!
@@ -85,5 +93,41 @@ describe('formatação', () => {
   it('período em dias ou anos conforme a duração', () => {
     expect(formatarPeriodo(88)).toContain('dias')
     expect(formatarPeriodo(4333)).toContain('anos')
+  })
+})
+
+describe('relógio da simulação', () => {
+  it('data simulada parte de 15 de dez. de 2026 e avança dias', () => {
+    expect(formatarDataSimulada(0)).toBe('15 de dez. de 2026')
+    expect(dataSimulada(365.25).getUTCFullYear()).toBe(2027)
+    expect(formatarDataSimulada(365.25)).toContain('de 2027')
+  })
+
+  it('idade na Terra: 365,25 dias = 1 ano terrestre, 1 aniversário', () => {
+    expect(idadeNoPlaneta(terra, 365.25)).toBeCloseTo(1)
+    expect(aniversariosCompletos(terra, 365.25)).toBe(1)
+    expect(progressoDoAno(terra, 365.25)).toBeCloseTo(0)
+  })
+
+  it('Mercúrio faz aniversário ~4× por ano terrestre; Netuno, nenhum no 1º ano', () => {
+    expect(aniversariosCompletos(PLANETAS[0], 365.25)).toBe(4)
+    expect(aniversariosCompletos(netuno, 365.25)).toBe(0)
+    expect(aniversariosCompletos(netuno, netuno.periodoDias)).toBe(1)
+  })
+
+  it('próximo aniversário está sempre entre 0 e um ano do planeta', () => {
+    for (const p of PLANETAS) {
+      const d = diasAteProximoAniversario(p, 1000)
+      expect(d).toBeGreaterThan(0)
+      expect(d).toBeLessThanOrEqual(p.periodoDias)
+    }
+    expect(diasAteProximoAniversario(terra, 0)).toBeCloseTo(365.25)
+  })
+
+  it('Terra orbita a ~107 mil km/h e percorre ~940 milhões de km por ano', () => {
+    expect(velocidadeOrbitalMediaKmh(terra)).toBeGreaterThan(100_000)
+    expect(velocidadeOrbitalMediaKmh(terra)).toBeLessThan(115_000)
+    expect(distanciaPercorridaKm(terra, 365.25) / 1e6).toBeGreaterThan(900)
+    expect(distanciaPercorridaKm(terra, 365.25) / 1e6).toBeLessThan(980)
   })
 })

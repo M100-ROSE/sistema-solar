@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   PLANETAS,
   SOL,
+  idadeNoPlaneta,
+  aniversariosCompletos,
+  diasAteProximoAniversario,
+  distanciaPercorridaKm,
+  formatarDataSimulada,
+  progressoDoAno,
+  velocidadeOrbitalMediaKmh,
   anguloLua,
   formatar,
   formatarCurto,
@@ -90,7 +97,13 @@ const CORPOS_EXTRAS: Record<string, CorpoInfo> = {
   },
 }
 
-function infoPlaneta(p: Planeta): CorpoInfo {
+function distanciaTexto(planeta: Planeta, dias: number): string {
+  const km = distanciaPercorridaKm(planeta, dias)
+  if (km < 1e9) return `${formatar(km / 1e6, 1)} milhões de km`
+  return `${formatar(km / 1e9, 2)} bilhões de km`
+}
+
+function infoPlaneta(p: Planeta, dias = 0): CorpoInfo {
   const gravidade = (6.674e-11 * p.massaKg) / (p.raioKm * 1000) ** 2
   return {
     id: p.id,
@@ -108,13 +121,18 @@ function infoPlaneta(p: Planeta): CorpoInfo {
       { rotulo: 'Temperatura média', valor: `${formatar(p.temperaturaC, 0)} °C` },
       { rotulo: 'Luas conhecidas', valor: `${p.luas}` },
       { rotulo: 'Gravidade na superfície', valor: `${formatar(gravidade)} m/s²` },
+      { rotulo: 'Velocidade orbital média', valor: `${formatar(velocidadeOrbitalMediaKmh(p), 0)} km/h` },
+      { rotulo: 'Idade neste planeta', valor: `${formatarCurto(idadeNoPlaneta(p, dias))} anos (${formatar(dias, 0)} dias terrestres)` },
+      { rotulo: 'Aniversários completos', valor: `${aniversariosCompletos(p, dias)} volta(s) ao Sol` },
+      { rotulo: 'Posição no ano atual', valor: `${formatar(progressoDoAno(p, dias) * 100, 0)}% · próximo aniversário em ${formatarCurto(diasAteProximoAniversario(p, dias))} dias terrestres` },
+      { rotulo: 'Distância já percorrida', valor: distanciaTexto(p, dias) },
     ],
   }
 }
 
-function infoCorpo(id: string): CorpoInfo {
+function infoCorpo(id: string, dias = 0): CorpoInfo {
   const planeta = PLANETAS.find((p) => p.id === id)
-  if (planeta) return infoPlaneta(planeta)
+  if (planeta) return infoPlaneta(planeta, dias)
   return CORPOS_EXTRAS[id] ?? CORPOS_EXTRAS.sol
 }
 
@@ -167,6 +185,34 @@ interface OpcoesDesenho {
   mostrarCinturao: boolean
   selecionadoId: string
   dias: number
+  zoom: number
+  seguirFoco: boolean
+}
+
+/** Ponto do mundo (coordenadas sem zoom) que deve ficar no centro da tela. */
+function pontoFoco(op: OpcoesDesenho): { x: number; y: number } {
+  if (!op.seguirFoco || op.selecionadoId === 'sol' || op.selecionadoId === 'cinturao') {
+    return { ...CENTRO }
+  }
+  if (op.selecionadoId === 'cometa-halley') {
+    const pos = posicaoCometa(op.dias)
+    return { x: CENTRO.x + pos.x, y: CENTRO.y + pos.y }
+  }
+  const planeta =
+    op.selecionadoId === 'lua'
+      ? PLANETAS.find((p) => p.id === 'terra')!
+      : PLANETAS.find((p) => p.id === op.selecionadoId)
+  if (!planeta) return { ...CENTRO }
+  const pos = posicaoOrbital(planeta, op.dias, op.escala, RAIO_MAX)
+  let wx = CENTRO.x + pos.x
+  let wy = CENTRO.y + pos.y
+  if (op.selecionadoId === 'lua') {
+    const raio = raioVisualPx(planeta, op.escala)
+    const angLua = anguloLua(op.dias)
+    wx += Math.cos(angLua) * (raio + 9)
+    wy += Math.sin(angLua) * (raio + 9)
+  }
+  return { x: wx, y: wy }
 }
 
 function desenharSistema(
@@ -174,17 +220,29 @@ function desenharSistema(
   op: OpcoesDesenho,
   posicoes: Map<string, { px: number; py: number; raio: number }>,
 ) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.clearRect(0, 0, LARGURA, ALTURA)
   posicoes.clear()
   const { dias, escala } = op
   const raioSol = escala === 'visual' ? RAIO_SOL_VISUAL : RAIO_SOL_PROP
+  const zoom = Math.max(1, op.zoom)
+  const foco = pontoFoco(op)
+  // mundo -> tela (para o clique acertar o corpo mesmo com zoom/foco)
+  const paraTela = (wx: number, wy: number, raioMundo = 0) => ({
+    px: (wx - foco.x) * zoom + CENTRO.x,
+    py: (wy - foco.y) * zoom + CENTRO.y,
+    raio: raioMundo * zoom,
+  })
 
-  // estrelas de fundo com cintilação suave
+  // estrelas de fundo com cintilação suave (espaço de tela: fundo fixo)
   for (const estrela of ESTRELAS_FUNDO) {
     const brilho = 0.35 + 0.3 * (0.5 + 0.5 * Math.sin(dias * 0.7 + estrela.fase))
     ctx.fillStyle = `rgba(244,242,236,${brilho})`
     ctx.beginPath(); ctx.arc(estrela.x, estrela.y, estrela.raio, 0, 6.29); ctx.fill()
   }
+
+  // câmera: zoom centrado no foco (corpo selecionado, se seguir ligado)
+  ctx.setTransform(zoom, 0, 0, zoom, CENTRO.x - foco.x * zoom, CENTRO.y - foco.y * zoom)
 
   const marsRaio = raioOrbitalPx(PLANETAS[3], escala, RAIO_MAX)
   const jupiterRaio = raioOrbitalPx(PLANETAS[4], escala, RAIO_MAX)
@@ -237,7 +295,7 @@ function desenharSistema(
     const corpo = ctx.createRadialGradient(CENTRO.x - 8, CENTRO.y - 8, 4, CENTRO.x, CENTRO.y, pulso)
     corpo.addColorStop(0, '#fff3c4'); corpo.addColorStop(0.55, '#ffc61a'); corpo.addColorStop(1, '#e07f1f')
     ctx.fillStyle = corpo; ctx.beginPath(); ctx.arc(CENTRO.x, CENTRO.y, pulso, 0, 6.29); ctx.fill()
-    posicoes.set('sol', { px: CENTRO.x, py: CENTRO.y, raio: pulso })
+    posicoes.set('sol', paraTela(CENTRO.x, CENTRO.y, pulso))
     if (op.mostrarRotulos) {
       ctx.font = op.selecionadoId === 'sol' ? 'bold 13px "Space Grotesk", sans-serif' : '12px "Space Grotesk", sans-serif'
       ctx.fillStyle = op.selecionadoId === 'sol' ? '#ffc61a' : '#f4f2ec'
@@ -251,7 +309,7 @@ function desenharSistema(
     const px = CENTRO.x + pos.x; const py = CENTRO.y + pos.y
     const raio = raioVisualPx(planeta, escala)
     const selecionado = op.selecionadoId === planeta.id
-    posicoes.set(planeta.id, { px, py, raio: Math.max(raio, 4) })
+    posicoes.set(planeta.id, paraTela(px, py, Math.max(raio, 4)))
 
     if (op.mostrarTrilhas) {
       const total = 16
@@ -314,7 +372,7 @@ function desenharSistema(
       ctx.strokeStyle = 'rgba(207,212,218,.35)'
       ctx.beginPath(); ctx.arc(px, py, raioLua, 0, 6.29); ctx.stroke()
       ctx.fillStyle = '#cfd4da'; ctx.beginPath(); ctx.arc(mx, my, 2.2, 0, 6.29); ctx.fill()
-      posicoes.set('lua', { px: mx, py: my, raio: 5 })
+      posicoes.set('lua', paraTela(mx, my, 5))
     }
 
     if (op.mostrarRotulos) {
@@ -341,7 +399,7 @@ function desenharSistema(
     ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + ux * comprimentoCauda, py + uy * comprimentoCauda); ctx.stroke()
     ctx.lineWidth = 1
     ctx.fillStyle = '#eafcff'; ctx.beginPath(); ctx.arc(px, py, 3.4, 0, 6.29); ctx.fill()
-    posicoes.set('cometa-halley', { px, py, raio: 9 })
+    posicoes.set('cometa-halley', paraTela(px, py, 9))
     if (op.mostrarRotulos) {
       ctx.font = op.selecionadoId === 'cometa-halley' ? 'bold 12px "Space Grotesk", sans-serif' : '11px "Space Grotesk", sans-serif'
       ctx.fillStyle = op.selecionadoId === 'cometa-halley' ? '#8af0ff' : '#bfe9ff'
@@ -366,6 +424,8 @@ export function SistemaSolar() {
   const [mostrarCinturao, setMostrarCinturao] = useState(true)
   const [selecionadoId, setSelecionadoId] = useState('terra')
   const [aba, setAba] = useState<AbaDetalhe>('resumo')
+  const [zoom, setZoom] = useState(1)
+  const [seguirFoco, setSeguirFoco] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const posicoesRef = useRef(new Map<string, { px: number; py: number; raio: number }>())
   const estadoRef = useRef({ tocando, velocidade })
@@ -373,7 +433,15 @@ export function SistemaSolar() {
     estadoRef.current = { tocando, velocidade }
   }, [tocando, velocidade])
 
-  const info = useMemo(() => infoCorpo(selecionadoId), [selecionadoId])
+  const info = useMemo(() => infoCorpo(selecionadoId, Math.floor(dias)), [selecionadoId, dias])
+  const planetaSelecionado = PLANETAS.find((p) => p.id === selecionadoId)
+  const textoAoVivo = planetaSelecionado
+    ? `Em ${info.nome}: ${formatarCurto(idadeNoPlaneta(planetaSelecionado, dias))} anos · ${aniversariosCompletos(planetaSelecionado, dias)} aniversário(s) · próximo em ${formatarCurto(diasAteProximoAniversario(planetaSelecionado, dias))} dias terrestres · já percorreu ${distanciaTexto(planetaSelecionado, dias)}`
+    : selecionadoId === 'lua'
+      ? `A Lua já deu ${formatarCurto(dias / 27.3)} voltas ao redor da Terra.`
+      : selecionadoId === 'cometa-halley'
+        ? `O Halley já percorreu ${formatarCurto(dias / (76 * 365.25))} da sua volta de ~76 anos — a cauda cresce perto do Sol.`
+        : null
 
   const selecionar = (id: string) => {
     setSelecionadoId(id)
@@ -400,10 +468,10 @@ export function SistemaSolar() {
     if (!ctx) return
     desenharSistema(
       ctx,
-      { escala, mostrarOrbitas, mostrarRotulos, mostrarTrilhas, mostrarCinturao, selecionadoId, dias },
+      { escala, mostrarOrbitas, mostrarRotulos, mostrarTrilhas, mostrarCinturao, selecionadoId, dias, zoom, seguirFoco },
       posicoesRef.current,
     )
-  }, [dias, escala, mostrarOrbitas, mostrarRotulos, mostrarTrilhas, mostrarCinturao, selecionadoId])
+  }, [dias, escala, mostrarOrbitas, mostrarRotulos, mostrarTrilhas, mostrarCinturao, selecionadoId, zoom, seguirFoco])
 
   const corpoNoClique = (evento: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current
@@ -482,6 +550,22 @@ export function SistemaSolar() {
               onChange={(e) => setVelocidade(Number(e.target.value))} />
           </div>
 
+          <div className="controle" style={{ marginTop: '1rem' }}>
+            <label htmlFor="zoom-orbita">
+              Zoom da câmera
+              <span className="controle-valor">{formatarCurto(zoom)}×</span>
+            </label>
+            <input id="zoom-orbita" type="range" min={1} max={4} step={0.25} value={zoom}
+              onChange={(e) => setZoom(Number(e.target.value))} />
+          </div>
+
+          <div className="alternancias" style={{ marginTop: '.6rem' }}>
+            <label className="alternancia">
+              <input type="checkbox" checked={seguirFoco} onChange={(e) => setSeguirFoco(e.target.checked)} />
+              Seguir o corpo selecionado 🎥 (com zoom, a câmera acompanha o planeta)
+            </label>
+          </div>
+
           <fieldset className="escala-grupo">
             <legend>Escala das órbitas</legend>
             {opcoesEscala.map((opcao) => (
@@ -511,7 +595,12 @@ export function SistemaSolar() {
             v = 2π·r / T
             <br />ω = 2π / T · F = G·M·m / r²
           </p>
-          <p className="substituicao">{formatarTempoDecorrido(dias)} · ano de cada planeta na ficha ao lado</p>
+          <p className="substituicao">
+            📅 Data simulada: <strong>{formatarDataSimulada(dias)}</strong>
+            <br />
+            {formatarTempoDecorrido(dias)} · a idade em cada planeta aparece na ficha (aba Dados)
+          </p>
+          {textoAoVivo && <p className="substituicao ficha-vivo">🎂 {textoAoVivo}</p>}
         </div>
 
         <div>
@@ -527,6 +616,7 @@ export function SistemaSolar() {
                 <p>{info.subtitulo}</p>
               </div>
             </header>
+            {textoAoVivo && <p className="ficha-vivo">🎂 {textoAoVivo} · 📅 {formatarDataSimulada(dias)}</p>}
             <div className="abas abas--ficha" role="tablist" aria-label={`Ficha do corpo ${info.nome}`}>
               {(['resumo', 'dados', 'curiosidade'] as AbaDetalhe[]).map((nomeAba) => (
                 <button key={nomeAba} type="button" role="tab" aria-selected={aba === nomeAba}
