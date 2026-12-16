@@ -16,9 +16,18 @@ import {
   formatarPeriodo,
   formatarRotacao,
   formatarTempoDecorrido,
+  posicaoAsteroide,
   posicaoOrbital,
   raioOrbitalPx,
+  raioPorDistanciaPx,
   raioVisualPx,
+  gerarCinturaoAsteroides,
+  velocidadeEfetivaDiasPorSegundo,
+  CINTURAO_MAX_UA,
+  CINTURAO_MIN_UA,
+  KM_POR_UA,
+  MULTIPLICADOR_TEMPO_MAX,
+  MULTIPLICADOR_TEMPO_MIN,
   type EscalaOrbital,
   type Planeta,
 } from '../lib/sistema'
@@ -115,7 +124,7 @@ function infoPlaneta(p: Planeta, dias = 0): CorpoInfo {
     dados: [
       { rotulo: 'Diâmetro', valor: `${formatar(p.raioKm * 2, 0)} km` },
       { rotulo: 'Massa', valor: formatarMassa(p.massaKg) },
-      { rotulo: 'Distância do Sol', valor: `${formatarCurto(p.distanciaUA)} UA · ${formatar(p.distanciaKm / 1e9, 1)} milhões de km` },
+      { rotulo: 'Distância do Sol', valor: `${formatarCurto(p.distanciaUA)} UA · ${formatar(p.distanciaKm / 1e6, 1)} milhões de km` },
       { rotulo: 'Ano (translação)', valor: formatarPeriodo(p.periodoDias) },
       { rotulo: 'Dia (rotação)', valor: formatarRotacao(p.rotacaoHoras) },
       { rotulo: 'Temperatura média', valor: `${formatar(p.temperaturaC, 0)} °C` },
@@ -144,13 +153,8 @@ function aleatorio(semente: number): number {
   return x - Math.floor(x)
 }
 
-interface Asteroide { fator: number; anguloBase: number; periodoDias: number; tamanho: number }
-const ASTEROIDES: Asteroide[] = Array.from({ length: 340 }, (_, i) => ({
-  fator: aleatorio(i + 1),
-  anguloBase: aleatorio(i + 100) * Math.PI * 2,
-  periodoDias: 1400 + aleatorio(i + 200) * 1200,
-  tamanho: 0.6 + aleatorio(i + 300) * 1.5,
-}))
+/** Cinturão gerado uma única vez, na lib (seed fixa + Kepler) — desenho só lê as posições. */
+const ASTEROIDES = gerarCinturaoAsteroides()
 
 const ESTRELAS_FUNDO = Array.from({ length: 260 }, (_, i) => ({
   x: aleatorio(i + 500) * LARGURA,
@@ -244,19 +248,30 @@ function desenharSistema(
   // câmera: zoom centrado no foco (corpo selecionado, se seguir ligado)
   ctx.setTransform(zoom, 0, 0, zoom, CENTRO.x - foco.x * zoom, CENTRO.y - foco.y * zoom)
 
-  const marsRaio = raioOrbitalPx(PLANETAS[3], escala, RAIO_MAX)
-  const jupiterRaio = raioOrbitalPx(PLANETAS[4], escala, RAIO_MAX)
-
-  // cinturão de asteroides
+  // cinturão de asteroides: um único fill em lote (centenas de pontos, um só estado)
   if (op.mostrarCinturao) {
+    ctx.save()
     ctx.fillStyle = '#9d8f7d'
+    ctx.globalAlpha = 0.75
+    ctx.beginPath()
     for (const ast of ASTEROIDES) {
-      const raio = marsRaio + (jupiterRaio - marsRaio) * ast.fator
-      const ang = ast.anguloBase + (2 * Math.PI * dias) / ast.periodoDias
-      ctx.globalAlpha = 0.75
-      ctx.beginPath(); ctx.arc(CENTRO.x + Math.cos(ang) * raio, CENTRO.y + Math.sin(ang) * raio, ast.tamanho, 0, 6.29); ctx.fill()
+      const pos = posicaoAsteroide(ast, dias, escala, RAIO_MAX)
+      const px = CENTRO.x + pos.x
+      const py = CENTRO.y + pos.y
+      ctx.moveTo(px + ast.tamanho, py)
+      ctx.arc(px, py, ast.tamanho, 0, 6.29)
     }
-    ctx.globalAlpha = 1
+    ctx.fill()
+    ctx.restore()
+    if (op.selecionadoId === 'cinturao') {
+      ctx.strokeStyle = 'rgba(255,198,26,.55)'
+      ctx.lineWidth = 1.5
+      for (const ua of [CINTURAO_MIN_UA, CINTURAO_MAX_UA]) {
+        const raioLimite = raioPorDistanciaPx(ua * KM_POR_UA, ua, escala, RAIO_MAX)
+        ctx.beginPath(); ctx.arc(CENTRO.x, CENTRO.y, raioLimite, 0, 6.29); ctx.stroke()
+      }
+      ctx.lineWidth = 1
+    }
   }
 
   // órbita do cometa (tracejada)
@@ -416,7 +431,8 @@ function comprimentoCaudaCometa(dist: number): number {
 export function SistemaSolar() {
   const [dias, setDias] = useState(0)
   const [tocando, setTocando] = useState(true)
-  const [velocidade, setVelocidade] = useState(8)
+  // Multiplicador do tempo (0–3×); 1× = VELOCIDADE_BASE_DIAS_POR_SEGUNDO na lib.
+  const [multiplicadorTempo, setMultiplicadorTempo] = useState(1)
   const [escala, setEscala] = useState<EscalaOrbital>('visual')
   const [mostrarOrbitas, setMostrarOrbitas] = useState(true)
   const [mostrarRotulos, setMostrarRotulos] = useState(true)
@@ -428,10 +444,10 @@ export function SistemaSolar() {
   const [seguirFoco, setSeguirFoco] = useState(false)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const posicoesRef = useRef(new Map<string, { px: number; py: number; raio: number }>())
-  const estadoRef = useRef({ tocando, velocidade })
+  const estadoRef = useRef({ tocando, multiplicadorTempo })
   useEffect(() => {
-    estadoRef.current = { tocando, velocidade }
-  }, [tocando, velocidade])
+    estadoRef.current = { tocando, multiplicadorTempo }
+  }, [tocando, multiplicadorTempo])
 
   const info = useMemo(() => infoCorpo(selecionadoId, Math.floor(dias)), [selecionadoId, dias])
   const planetaSelecionado = PLANETAS.find((p) => p.id === selecionadoId)
@@ -448,6 +464,25 @@ export function SistemaSolar() {
     setAba('resumo')
   }
 
+  // Lista de corpos por teclado: ↑/↓ trocam de corpo, Home/End vão ao primeiro/último.
+  // (Tab + Enter também funciona: cada corpo é um botão nativo.)
+  const aoNavegarCorpos = (evento: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(evento.key)) return
+    const botoes = Array.from(
+      evento.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    )
+    if (botoes.length === 0) return
+    evento.preventDefault()
+    const indiceAtual = ORDEM_CORPOS.indexOf(selecionadoId)
+    let proximoIndice = indiceAtual
+    if (evento.key === 'ArrowDown') proximoIndice = Math.min(botoes.length - 1, indiceAtual + 1)
+    if (evento.key === 'ArrowUp') proximoIndice = Math.max(0, indiceAtual - 1)
+    if (evento.key === 'Home') proximoIndice = 0
+    if (evento.key === 'End') proximoIndice = botoes.length - 1
+    selecionar(ORDEM_CORPOS[proximoIndice])
+    botoes[proximoIndice]?.focus()
+  }
+
   useEffect(() => {
     let raf = 0
     let ultimo = performance.now()
@@ -455,7 +490,9 @@ export function SistemaSolar() {
       const dt = (agora - ultimo) / 1000
       ultimo = agora
       if (estadoRef.current.tocando) {
-        setDias((anterior) => anterior + dt * estadoRef.current.velocidade)
+        // Um só relógio (`dias`): o multiplicador vale igual para planetas e asteroides.
+        const velocidade = velocidadeEfetivaDiasPorSegundo(estadoRef.current.multiplicadorTempo)
+        setDias((anterior) => anterior + dt * velocidade)
       }
       raf = requestAnimationFrame(passo)
     }
@@ -509,16 +546,18 @@ export function SistemaSolar() {
     <section className="simulador" aria-labelledby="titulo-sistema">
       <h2 id="titulo-sistema">Sistema Solar</h2>
       <p className="simulador-desc">
-        Os 8 planetas orbitando o Sol em tempo real simulado — clique num planeta (ou num corpo da lista) para
-        abrir a ficha dele. <strong>Velocidade:</strong> mexa no controle de dias/segundo. Na Lua, Mercúrio voa;
-        em Netuno, mal se move. Trocar para <strong>escala proporcional</strong> mostra como o espaço é imenso
-        de verdade: a Terra vira um pontinho colado no Sol.
+        Os 8 planetas orbitando o Sol em tempo real simulado — clique num planeta (ou escolha um corpo da
+        lista, com Tab e ↑/↓) para abrir o painel dele. <strong>Velocidade do tempo:</strong> slider de 0–3×
+        (e pausa) — vale igual para planetas e asteroides. Na Lua, Mercúrio voa; em Netuno, mal se move.
+        Trocar para <strong>escala proporcional</strong> mostra como o espaço é imenso de verdade: a Terra
+        vira um pontinho colado no Sol.
       </p>
 
       <div className="layout-simulador">
         <div className="painel">
           <p className="painel-titulo">Corpos do sistema</p>
-          <div className="corpos-lista" role="listbox" aria-label="Corpos do Sistema Solar">
+          <p className="painel-ajuda">Clique — ou Tab até a lista e ↑/↓ para trocar de corpo.</p>
+          <div className="corpos-lista" role="listbox" aria-label="Corpos do Sistema Solar" onKeyDown={aoNavegarCorpos}>
             {ORDEM_CORPOS.map((id) => {
               const corpo = infoCorpo(id)
               return (
@@ -544,10 +583,17 @@ export function SistemaSolar() {
           <div className="controle" style={{ marginTop: '1.2rem' }}>
             <label htmlFor="velocidade-orbita">
               Velocidade do tempo
-              <span className="controle-valor">{formatarCurto(velocidade)} dias/s</span>
+              <span className="controle-valor">
+                {formatar(multiplicadorTempo, 1)}× · {formatarCurto(velocidadeEfetivaDiasPorSegundo(multiplicadorTempo))} dias/s
+                {!tocando ? ' · pausado' : ''}
+              </span>
             </label>
-            <input id="velocidade-orbita" type="range" min={0} max={200} step={1} value={velocidade}
-              onChange={(e) => setVelocidade(Number(e.target.value))} />
+            <input id="velocidade-orbita" type="range" min={MULTIPLICADOR_TEMPO_MIN} max={MULTIPLICADOR_TEMPO_MAX} step={0.1}
+              value={multiplicadorTempo} aria-describedby="velocidade-ajuda"
+              onChange={(e) => setMultiplicadorTempo(Number(e.target.value))} />
+            <p id="velocidade-ajuda" className="controle-ajuda">
+              0× para o tempo; 1× = ritmo padrão; até 3×. Vale para planetas, Lua, cometa e asteroides.
+            </p>
           </div>
 
           <div className="controle" style={{ marginTop: '1rem' }}>
@@ -594,6 +640,7 @@ export function SistemaSolar() {
           <p className="formula">
             v = 2π·r / T
             <br />ω = 2π / T · F = G·M·m / r²
+            <br />T = 365,25 · a^1,5 (Kepler — planetas e cinturão)
           </p>
           <p className="substituicao">
             📅 Data simulada: <strong>{formatarDataSimulada(dias)}</strong>
@@ -606,7 +653,7 @@ export function SistemaSolar() {
         <div>
           <canvas ref={canvasRef} className="simulacao" width={LARGURA} height={ALTURA} role="img"
             onClick={aoClicar} onMouseMove={aoMover}
-            aria-label="Animação do Sistema Solar com os planetas orbitando o Sol. Clique num planeta para ver a ficha dele." />
+            aria-label="Animação do Sistema Solar com os planetas orbitando o Sol. Clique num planeta para abrir o painel dele; pela lista lateral (Tab e setas) dá para selecionar cada corpo pelo teclado." />
 
           <article className="ficha" aria-labelledby="ficha-nome">
             <header className="ficha-cabecalho">
@@ -625,7 +672,42 @@ export function SistemaSolar() {
                 </button>
               ))}
             </div>
-            {aba === 'resumo' && <p className="ficha-texto">{info.resumo}</p>}
+            {aba === 'resumo' && (
+              <>
+                <p className="ficha-texto">{info.resumo}</p>
+                {planetaSelecionado && (
+                  <>
+                    <dl
+                      className="ficha-dados ficha-dados--principal"
+                      aria-label={`Dados principais de ${planetaSelecionado.nome}`}
+                    >
+                      <div className="ficha-dado">
+                        <dt>Diâmetro</dt>
+                        <dd>{formatar(planetaSelecionado.raioKm * 2, 0)} km</dd>
+                      </div>
+                      <div className="ficha-dado">
+                        <dt>Distância do Sol</dt>
+                        <dd>
+                          {formatarCurto(planetaSelecionado.distanciaUA)} UA ·{' '}
+                          {formatar(planetaSelecionado.distanciaKm / 1e6, 1)} milhões de km
+                        </dd>
+                      </div>
+                      <div className="ficha-dado">
+                        <dt>Período orbital</dt>
+                        <dd>{formatarPeriodo(planetaSelecionado.periodoDias)}</dd>
+                      </div>
+                      <div className="ficha-dado">
+                        <dt>Duração do dia</dt>
+                        <dd>{formatarRotacao(planetaSelecionado.rotacaoHoras)}</dd>
+                      </div>
+                    </dl>
+                    <p className="ficha-texto ficha-curiosidade ficha-curiosidade--resumo">
+                      <strong>Curiosidade:</strong> {planetaSelecionado.curiosidade}
+                    </p>
+                  </>
+                )}
+              </>
+            )}
             {aba === 'curiosidade' && <p className="ficha-texto ficha-curiosidade">{info.curiosidade}</p>}
             {aba === 'dados' && (
               <dl className="ficha-dados">

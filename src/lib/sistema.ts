@@ -107,12 +107,21 @@ export type EscalaOrbital = 'visual' | 'proporcional'
  * - proporcional: distância real em linha reta (Netuno na borda, Terra colada no Sol).
  */
 export function raioOrbitalPx(planeta: Planeta, escala: EscalaOrbital, maxPx: number): number {
+  return raioPorDistanciaPx(planeta.distanciaKm, planeta.distanciaUA, escala, maxPx)
+}
+
+/** Raio na tela (px) para uma distância qualquer ao Sol — fonte única das órbitas e do cinturão. */
+export function raioPorDistanciaPx(
+  distanciaKm: number,
+  distanciaUA: number,
+  escala: EscalaOrbital,
+  maxPx: number,
+): number {
   if (escala === 'proporcional') {
     const netuno = PLANETAS[PLANETAS.length - 1]
-    return (planeta.distanciaKm / netuno.distanciaKm) * maxPx
+    return (distanciaKm / netuno.distanciaKm) * maxPx
   }
-  const ua = planeta.distanciaUA
-  return maxPx * (0.22 + 0.78 * (Math.log10(1 + ua) / Math.log10(1 + 30.07)))
+  return maxPx * (0.22 + 0.78 * (Math.log10(1 + distanciaUA) / Math.log10(1 + 30.07)))
 }
 
 /** Raio visual do planeta: proporcional à raiz do raio real (Terra = 6 px), com teto. */
@@ -143,6 +152,119 @@ export function posicaoOrbital(
 /** Ângulo da Lua ao redor da Terra (período sideral de 27,3 dias). */
 export function anguloLua(dias: number): number {
   return (2 * Math.PI * dias) / 27.3
+}
+
+/* ---------------- cinturão de asteroides (determinístico, Lei de Kepler) ---------------- */
+
+/** 1 UA em km — mesma convenção dos dados de PLANETAS (Terra a 149,6 milhões de km). */
+export const KM_POR_UA = 149.6e6
+
+/** Faixa do cinturão principal, em UA: entre Marte (1,524 UA) e Júpiter (5,203 UA). */
+export const CINTURAO_MIN_UA = 2.1
+export const CINTURAO_MAX_UA = 3.3
+
+/** Poucas centenas de pontos: visível no canvas sem custo alto por frame. */
+export const QUANTIDADE_ASTEROIDES = 340
+
+/** Seed fixa: o cinturão é o mesmo a cada abertura (e a cada teste). */
+export const SEMENTE_CINTURAO = 42
+
+/** Ritmo padrão da simulação, em dias terrestres por segundo real (multiplicador 1×). */
+export const VELOCIDADE_BASE_DIAS_POR_SEGUNDO = 8
+
+/** Limites do controle de velocidade do tempo, em multiplicador (0× = parado; 3× = o triplo). */
+export const MULTIPLICADOR_TEMPO_MIN = 0
+export const MULTIPLICADOR_TEMPO_MAX = 3
+
+/**
+ * Dias terrestres por segundo real para um multiplicador do controle (0–3×),
+ * limitado à faixa do slider. Vale igual para planetas, Lua, cometa e asteroides,
+ * porque todos são derivados do mesmo relógio (`dias`).
+ */
+export function velocidadeEfetivaDiasPorSegundo(multiplicador: number): number {
+  const limitado = Math.min(
+    MULTIPLICADOR_TEMPO_MAX,
+    Math.max(MULTIPLICADOR_TEMPO_MIN, multiplicador),
+  )
+  return limitado * VELOCIDADE_BASE_DIAS_POR_SEGUNDO
+}
+
+export interface Asteroide {
+  /** Distância média ao Sol, em UA (2,1–3,3). */
+  distanciaUA: number
+  /** Distância média ao Sol, em km. */
+  distanciaKm: number
+  /** Ângulo inicial em t=0, em radianos. */
+  anguloInicial: number
+  /** Período orbital derivado da Lei de Kepler: T = 365,25 · a^1,5 dias (a em UA). */
+  periodoDias: number
+  /** Velocidade angular = 2π / T, em radianos por dia simulado (decresce com a distância). */
+  velocidadeAngularRadPorDia: number
+  /** Tamanho visual base, em px (antes do zoom da câmera). */
+  tamanho: number
+}
+
+/**
+ * Período orbital pela Terceira Lei de Kepler simplificada, a mesma relação
+ * que os planetas seguem (Terra: 1 UA → 365,25 dias; Marte → ~687; Júpiter → ~4.333).
+ */
+export function periodoOrbitalDias(distanciaUA: number): number {
+  return 365.25 * distanciaUA ** 1.5
+}
+
+/** Gerador pseudoaleatório determinístico (mulberry32): mesma seed, mesmos números. */
+export function criarGeradorAleatorio(semente: number): () => number {
+  let estado = semente >>> 0
+  return () => {
+    estado = (estado + 0x6d2b79f5) >>> 0
+    let t = estado
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/**
+ * Gera o cinturão de asteroides de forma pura e determinística.
+ * Cada asteroide sorteia distância (2,1–3,3 UA), fase e tamanho da seed;
+ * o período NÃO é sorteado — vem de Kepler, então quem está mais longe
+ * anda mais devagar, como os planetas.
+ */
+export function gerarCinturaoAsteroides(
+  semente = SEMENTE_CINTURAO,
+  quantidade = QUANTIDADE_ASTEROIDES,
+): Asteroide[] {
+  const aleatorio = criarGeradorAleatorio(semente)
+  const total = Math.max(0, Math.floor(quantidade))
+  return Array.from({ length: total }, () => {
+    const distanciaUA = CINTURAO_MIN_UA + aleatorio() * (CINTURAO_MAX_UA - CINTURAO_MIN_UA)
+    const periodoDias = periodoOrbitalDias(distanciaUA)
+    return {
+      distanciaUA,
+      distanciaKm: distanciaUA * KM_POR_UA,
+      anguloInicial: aleatorio() * Math.PI * 2,
+      periodoDias,
+      velocidadeAngularRadPorDia: (2 * Math.PI) / periodoDias,
+      tamanho: 0.6 + aleatorio() * 1.5,
+    }
+  })
+}
+
+/** Ângulo de um asteroide após `dias` dias simulados (fase inicial + ω·t). */
+export function anguloAsteroide(asteroide: Asteroide, dias: number): number {
+  return asteroide.anguloInicial + asteroide.velocidadeAngularRadPorDia * dias
+}
+
+/** Posição de um asteroide em relação ao Sol, na mesma convenção de posicaoOrbital. */
+export function posicaoAsteroide(
+  asteroide: Asteroide,
+  dias: number,
+  escala: EscalaOrbital,
+  maxPx: number,
+): { x: number; y: number; angulo: number; raioPx: number } {
+  const raioPx = raioPorDistanciaPx(asteroide.distanciaKm, asteroide.distanciaUA, escala, maxPx)
+  const angulo = anguloAsteroide(asteroide, dias)
+  return { x: Math.cos(angulo) * raioPx, y: Math.sin(angulo) * raioPx, angulo, raioPx }
 }
 
 /* ---------------- formatação ---------------- */

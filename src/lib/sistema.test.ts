@@ -15,6 +15,17 @@ import {
   raioVisualPx,
   velocidadeOrbitalMediaKmh,
   anguloOrbital,
+  anguloAsteroide,
+  gerarCinturaoAsteroides,
+  periodoOrbitalDias,
+  posicaoAsteroide,
+  velocidadeEfetivaDiasPorSegundo,
+  CINTURAO_MAX_UA,
+  CINTURAO_MIN_UA,
+  KM_POR_UA,
+  QUANTIDADE_ASTEROIDES,
+  SEMENTE_CINTURAO,
+  VELOCIDADE_BASE_DIAS_POR_SEGUNDO,
 } from './sistema'
 
 const terra = PLANETAS.find((p) => p.id === 'terra')!
@@ -39,6 +50,97 @@ describe('dados dos planetas', () => {
     const raios = PLANETAS.map((p) => p.raioKm)
     expect(Math.max(...raios)).toBe(69_911)
     expect(Math.min(...raios)).toBe(2439)
+  })
+
+  it('todos os valores usados no painel são > 0 e têm texto', () => {
+    for (const p of PLANETAS) {
+      expect(p.raioKm).toBeGreaterThan(0) // diâmetro do painel = 2 × raioKm
+      expect(p.massaKg).toBeGreaterThan(0)
+      expect(p.distanciaKm).toBeGreaterThan(0)
+      expect(p.distanciaUA).toBeGreaterThan(0)
+      expect(p.periodoDias).toBeGreaterThan(0)
+      expect(Math.abs(p.rotacaoHoras)).toBeGreaterThan(0)
+      expect(p.nome.length).toBeGreaterThan(0)
+      expect(p.curiosidade.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('período de Kepler (365,25 · a^1,5) confere com a tabela dos planetas', () => {
+    for (const p of PLANETAS) {
+      // tolerance relativa: a tabela usa valores reais arredondados, a fórmula é simplificada
+      expect(periodoOrbitalDias(p.distanciaUA) / p.periodoDias).toBeCloseTo(1, 2)
+    }
+  })
+})
+
+describe('cinturão de asteroides', () => {
+  it('é determinístico: mesma seed gera a mesma lista, outra seed gera outra', () => {
+    expect(gerarCinturaoAsteroides()).toEqual(gerarCinturaoAsteroides())
+    expect(gerarCinturaoAsteroides(SEMENTE_CINTURAO)).toEqual(
+      gerarCinturaoAsteroides(SEMENTE_CINTURAO, QUANTIDADE_ASTEROIDES),
+    )
+    expect(gerarCinturaoAsteroides(7)).not.toEqual(gerarCinturaoAsteroides(8))
+  })
+
+  it('tem poucas centenas de asteroides (não milhares)', () => {
+    const cinturao = gerarCinturaoAsteroides()
+    expect(cinturao).toHaveLength(QUANTIDADE_ASTEROIDES)
+    expect(cinturao.length).toBeGreaterThan(100)
+    expect(cinturao.length).toBeLessThan(1000)
+    expect(gerarCinturaoAsteroides(SEMENTE_CINTURAO, 10)).toHaveLength(10)
+  })
+
+  it('todos estão entre Marte e Júpiter, dentro da faixa do cinturão', () => {
+    const marte = PLANETAS.find((p) => p.id === 'marte')!
+    const jupiter = PLANETAS.find((p) => p.id === 'jupiter')!
+    for (const ast of gerarCinturaoAsteroides()) {
+      expect(ast.distanciaUA).toBeGreaterThanOrEqual(CINTURAO_MIN_UA)
+      expect(ast.distanciaUA).toBeLessThanOrEqual(CINTURAO_MAX_UA)
+      expect(ast.distanciaKm).toBeGreaterThan(marte.distanciaKm)
+      expect(ast.distanciaKm).toBeLessThan(jupiter.distanciaKm)
+      expect(ast.distanciaKm).toBeCloseTo(ast.distanciaUA * KM_POR_UA)
+      expect(ast.anguloInicial).toBeGreaterThanOrEqual(0)
+      expect(ast.anguloInicial).toBeLessThan(Math.PI * 2)
+      expect(ast.tamanho).toBeGreaterThan(0)
+    }
+  })
+
+  it('velocidades seguem Kepler: mais longe = período maior e ω menor', () => {
+    const ordenado = [...gerarCinturaoAsteroides()].sort((a, b) => a.distanciaUA - b.distanciaUA)
+    for (let i = 1; i < ordenado.length; i++) {
+      expect(ordenado[i].periodoDias).toBeGreaterThanOrEqual(ordenado[i - 1].periodoDias)
+      expect(ordenado[i].velocidadeAngularRadPorDia).toBeLessThanOrEqual(
+        ordenado[i - 1].velocidadeAngularRadPorDia,
+      )
+    }
+    for (const ast of ordenado) {
+      expect(ast.periodoDias).toBeGreaterThan(0)
+      expect(ast.periodoDias).toBeCloseTo(periodoOrbitalDias(ast.distanciaUA))
+      expect(ast.velocidadeAngularRadPorDia).toBeCloseTo((2 * Math.PI) / ast.periodoDias)
+    }
+  })
+
+  it('após um período inteiro, o asteroide volta ao mesmo ponto da órbita', () => {
+    const [ast] = gerarCinturaoAsteroides()
+    const inicio = posicaoAsteroide(ast, 0, 'visual', 300)
+    const depois = posicaoAsteroide(ast, ast.periodoDias, 'visual', 300)
+    expect(depois.x).toBeCloseTo(inicio.x, 6)
+    expect(depois.y).toBeCloseTo(inicio.y, 6)
+    expect(anguloAsteroide(ast, ast.periodoDias) - ast.anguloInicial).toBeCloseTo(2 * Math.PI)
+  })
+})
+
+describe('velocidade do tempo (0–3×)', () => {
+  it('0× para, 1× é o ritmo base e 3× é o triplo', () => {
+    expect(velocidadeEfetivaDiasPorSegundo(0)).toBe(0)
+    expect(velocidadeEfetivaDiasPorSegundo(1)).toBe(VELOCIDADE_BASE_DIAS_POR_SEGUNDO)
+    expect(velocidadeEfetivaDiasPorSegundo(3)).toBe(3 * VELOCIDADE_BASE_DIAS_POR_SEGUNDO)
+    expect(velocidadeEfetivaDiasPorSegundo(1.5)).toBeCloseTo(1.5 * VELOCIDADE_BASE_DIAS_POR_SEGUNDO)
+  })
+
+  it('multiplicador fora da faixa é limitado ao slider', () => {
+    expect(velocidadeEfetivaDiasPorSegundo(-2)).toBe(0)
+    expect(velocidadeEfetivaDiasPorSegundo(99)).toBe(3 * VELOCIDADE_BASE_DIAS_POR_SEGUNDO)
   })
 })
 

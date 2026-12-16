@@ -240,6 +240,9 @@ canvas.simulacao {
   text-transform: uppercase;
   margin-bottom: .7rem;
 }
+.painel-ajuda, .controle-ajuda { color: var(--muted); font-size: .78rem; line-height: 1.5; }
+.painel-ajuda { margin: -.35rem 0 .7rem; }
+.controle-ajuda { margin-top: .35rem; }
 .corpos-lista {
   display: flex;
   flex-direction: column;
@@ -304,6 +307,8 @@ canvas.simulacao {
 }
 p.ficha-vivo { margin-top: 0; margin-bottom: 1rem; }
 .ficha-curiosidade { border-left: 2px solid var(--accent); padding-left: .9rem; color: var(--accent); }
+.ficha-dados--principal { margin-top: 1rem; }
+.ficha-curiosidade--resumo { margin-top: 1rem; }
 .ficha-dados {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
